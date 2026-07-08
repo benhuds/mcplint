@@ -1,0 +1,11 @@
+# Local/private working notes and manifests — not part of the tool
+internal/
+
+# Local user config (ship .mcplintrc.example instead)
+.mcplintrc
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/

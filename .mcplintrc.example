@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to .mcplintrc. Keys starting with _ are ignored (use for notes). 'ignore' silences a rule everywhere; 'ignore_tools' silences a rule for one tool. Always record WHY next to a suppression.",
+  "_example": "list_allowed_directories returns a fixed, tiny allow-list — the missing limit param (UNB01) is by design here.",
+  "ignore": [],
+  "ignore_tools": {
+    "list_allowed_directories": ["UNB01"]
+  }
+}
