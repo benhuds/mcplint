@@ -2,17 +2,19 @@
 
 **A static linter for MCP servers.**
 
-Every [Model Context Protocol](https://modelcontextprotocol.io) server you
-connect injects its tool definitions into the model's context on **every
-conversation turn** — a tax you pay before the user types a word, and it
-compounds across agent-loop iterations. Worse, an unbounded `list`/`search`
-tool with no `limit` is the MCP equivalent of `SELECT *` with no `WHERE`: its
-result floods the context and persists there.
+Whether an agent can actually *use* a [Model Context Protocol](https://modelcontextprotocol.io)
+server well is decided before the agent runs — by how its tools are declared.
+A `list`/`search` tool with no `limit` floods the context with an unbounded
+result (the `SELECT *` of MCP). A tool marked `readOnlyHint: true` that
+actually writes invites a host to skip confirmation. A vague or example-free
+description gets the wrong tool picked. A server with no `instructions` leaves
+the agent guessing when to reach for it at all.
 
-mcplint reads a server's tool manifest **statically** — it runs `initialize`
-+ `tools/list` and **never executes a tool** — and reports cost and
-agent-ergonomics defects at design time, where they're cheap to fix. Every
-rule is grounded in the [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25)
+mcplint reads the list of tool definitions a server returns from `tools/list`
+**statically** — it runs `initialize` + `tools/list` and **never executes a
+tool** — and flags these correctness, safety, and ergonomics defects at design
+time, where they're cheap to fix. Every rule is grounded in the
+[MCP specification](https://modelcontextprotocol.io/specification/2025-11-25)
 or published tool-design guidance (see [Rules](#rules)).
 
 No dependencies. One file. Python 3.9+.
@@ -32,8 +34,8 @@ python3 mcplint.py stdio -- npx -y @modelcontextprotocol/server-filesystem /tmp
 
 That's the whole workflow. `stdio -- <command>` runs any server that speaks
 MCP over stdio (swap in `uv run my_server.py`, `node dist/server.js`, etc.).
-Already have a saved `tools/list` dump? Lint it offline with
-`python3 mcplint.py file manifest.json`.
+Already have a saved `tools/list` response? Lint it offline with
+`python3 mcplint.py file tools.json`.
 
 To wire it into CI, add `--fail-on warn` (or leave the default `high`): the
 process exits non-zero when findings hit that severity, failing the build.
@@ -53,15 +55,16 @@ $ python3 mcplint.py stdio -- npx -y @modelcontextprotocol/server-filesystem /tm
   ✖ [UNB01] list_allowed_directories: returns a collection but has no limit/pagination parameter — ...
   ▲ [DSC02] search_files: 3/3 parameters lack descriptions (path, pattern, excludePatterns)
   ▲ [SRV01] *: server declares no instructions — agents get no when-to-use guidance
-  · [CTX01] *: manifest injects ~2539 tokens into every conversation turn
+  · [CTX01] *: tool definitions inject ~2539 tokens per turn on clients that load tools eagerly (most do; some defer — see docs)
   · … 14 more info-level findings (use --json for all)
 ```
 
 **How to read it**
 
-- **Header** — the manifest's per-turn cost: token tax injected on *every*
-  conversation turn, an approximate dollar figure, whether the server ships
-  `instructions`, and the heaviest tool definitions to trim first.
+- **Header** — the per-turn cost of the tool list: tokens injected on *every*
+  conversation turn (on clients that load tools eagerly — see
+  [Limitations](#limitations)), an approximate dollar figure, whether the
+  server ships `instructions`, and the heaviest tool definitions to trim first.
 - **Findings** are ordered by severity, each tagged with a stable rule ID
   (`UNB01`, `DSC02`, …) you can look up in [Rules](#rules) or suppress:
   - `✖ high` — fix before shipping (unbounded results, oversized definitions,
@@ -82,21 +85,21 @@ $ python3 mcplint.py stdio -- npx -y @modelcontextprotocol/server-filesystem /tm
 
 Behavioral evals (does the model pick the right tool, fill the right args,
 succeed at the task?) are essential — and they are a **different** instrument.
-Evals grade what a server *does*; mcplint grades what it *costs and declares*.
+Evals grade what a server *does*; mcplint grades what it *declares*.
 
-- **Cost is invisible to behavioral evals.** A server can pass every
-  selection/execution eval while taxing tens of thousands of tokens on every
-  turn. That's not a wrong behavior, so no behavioral test fails on it.
-- **Some defects need production-scale data to trigger.** An unbounded
-  `search` tool only blows up the context on a large backing store; a small
-  eval fixture never provokes it. The linter flags the *missing limit
+- **Some defects need production-scale data to surface in an eval.** An
+  unbounded `search` tool only floods the context on a large backing store; a
+  small eval fixture never provokes it. mcplint flags the *missing limit
   parameter* — no pathological data required.
+- **Some defects an eval can't see at all.** A `readOnlyHint` that lies about
+  a write, a missing `outputSchema`, absent server `instructions` — these are
+  properties of the declaration, not of any single run.
 - **It's deterministic, free, and fast**, so it can gate every commit in CI,
-  where slow/costly LLM evals realistically can't.
+  where slow, costly, flaky LLM evals realistically can't.
 
 One line: **evals tell you whether the server can do the job; mcplint tells
-you whether an agent can use it correctly and safely, and what it costs to
-load.** They're complementary layers, not substitutes.
+you whether an agent can find, trust, and safely call each tool in the first
+place.** Complementary layers, not substitutes.
 
 ## Usage reference
 
@@ -104,18 +107,18 @@ load.** They're complementary layers, not substitutes.
 # Live server over stdio (initialize + tools/list only; no tool is executed)
 python3 mcplint.py stdio -- <command to launch an MCP server>
 
-# Saved manifest, offline
-python3 mcplint.py file manifest.json [more.json ...]
+# Saved tools/list response, offline
+python3 mcplint.py file tools.json [more.json ...]
 
 # Options (combine freely)
 #   --fail-on high|warn   severity that triggers exit code 1 (default: high)
 #   --json                full machine-readable findings
 #   --price N             $/MTok for cost projections (default: 3.0)
 #   --config PATH         suppression file (default: ./.mcplintrc if present)
-python3 mcplint.py --fail-on warn --json file manifest.json
+python3 mcplint.py --fail-on warn --json file tools.json
 ```
 
-A manifest file may be a raw `{"tools": [...]}`, a full JSON-RPC
+A saved file may be a raw `{"tools": [...]}`, a full JSON-RPC
 `{"result": {"tools": [...]}}`, a bare `[...]` list, or an extended
 `{"tools": [...], "instructions": "..."}` (the last lets the server-level
 `SRV` rules run against a saved file).
@@ -134,7 +137,7 @@ selection accuracy degrades as tool count and definition size grow) · **[R]**
 | CTX01 | info→high | Total per-turn context tax (warn >3k, high >8k tokens) | G |
 | CTX02 | warn/high | Tool count >20 / >40 — selection degrades, tax compounds | R,G |
 | DUP01 | warn      | Near-duplicate tools (e.g. `foo`, `foo_v2`) both paying tax | G |
-| NAM01 | warn      | Mixed naming conventions across one manifest | G |
+| NAM01 | warn      | Mixed naming conventions across one server's tools | G |
 | ANN01 | warn      | Zero behavioral-annotation coverage — hosts can't tell reads from writes | S |
 | SRV01 | warn      | No server `instructions` — agents get no when-to-use guidance | S |
 | SRV02 | warn/high | Server instructions >500 / >1200 tokens (a standing per-turn tax) | G |
@@ -159,7 +162,7 @@ selection accuracy degrades as tool count and definition size grow) · **[R]**
 
 Name-pattern rules normalize `camelCase`/`kebab-case` to `snake_case` first,
 so a server's naming convention doesn't affect detection. `SRV` rules only run
-when the `initialize` result is known (stdio mode, or a saved manifest that
+when the `initialize` result is known (stdio mode, or a saved file that
 includes an `instructions` key).
 
 ## Suppressing false positives
@@ -210,14 +213,25 @@ others. It's worth knowing which does what:
   (precision/recall, embedding similarity, LLM-scored quality). Dynamic, not
   static; use it after the linter is green.
 - **[mcp-scan](https://github.com/invariantlabs-ai/mcp-scan)** — static
-  analysis of the same manifests for *security* (tool poisoning, injection,
-  rug pulls), not cost or ergonomics.
+  analysis of the same tool definitions for *security* (tool poisoning,
+  injection, rug pulls), not cost or ergonomics.
 
 If a rule here duplicates something you rely on elsewhere, disable it in
 `.mcplintrc` and use both.
 
 ## Limitations
 
+- **The cost rules (`CTX`/`TAX`) assume eager tool loading — some clients
+  defer.** Claude Code and the Claude API's Tool Search Tool load tool
+  definitions on demand rather than all upfront, which largely neutralizes the
+  per-turn *definition* tax (though server `instructions` and any always-loaded
+  tools still cost, and good descriptions/names matter *more*, since they
+  become the retrieval key). Most clients today — Cursor, VS Code/Copilot,
+  ChatGPT, and the long tail — still load eagerly, and a server author can't
+  assume otherwise. The correctness/safety/ergonomics rules (`UNB`, `ANN`,
+  `SRV`, `OUT`, `DSC`, `EXA`, `NAM`) are unaffected by loading strategy — an
+  unbounded result floods context whenever the tool is *called*, deferred or
+  not. Treat `CTX`/`TAX` as worst-case signals; the rest as universal.
 - **Token counts are estimates** — a dependency-free character/word heuristic,
   within ~±15% of common BPE tokenizers on JSON+English. `$` figures use a
   configurable reference price (`--price`, default $3/MTok) and assume no

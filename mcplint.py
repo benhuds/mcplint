@@ -21,10 +21,10 @@ Options:
       - a raw tools/list result:        {"tools": [...]}
       - a full JSON-RPC response:       {"result": {"tools": [...]}}
       - a bare list of tool objects:    [...]
-      - an extended manifest:          {"tools": [...], "instructions": "...",
+      - an extended tools file:        {"tools": [...], "instructions": "...",
                                         "serverInfo": {...}}
         (server-level SRV rules only run when "instructions" is present/known,
-         i.e. stdio mode or an extended manifest file)
+         i.e. stdio mode or an extended tools file)
 
 .mcplintrc format (keys starting with "_" are ignored — use for comments):
     {"ignore": ["OUT01"],
@@ -300,7 +300,8 @@ def lint_server(server_name: str, manifest: dict) -> dict:
 
     # CTX01: total context tax
     sev = "high" if total_tax > 8000 else "warn" if total_tax > 3000 else "info"
-    add("CTX01", sev, f"manifest injects ~{total_tax} tokens into every conversation turn")
+    add("CTX01", sev, f"tool definitions inject ~{total_tax} tokens per turn on "
+        "clients that load tools eagerly (most do; some defer — see docs)")
 
     # CTX02: tool count
     n = len(tools)
