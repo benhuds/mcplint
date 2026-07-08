@@ -23,7 +23,7 @@ mcplint is a single standard-library Python file. There is nothing to install.
 
 ```bash
 # 1. Get the file (clone, or just download mcplint.py on its own)
-git clone https://github.com/OWNER/mcplint && cd mcplint
+git clone https://github.com/benhuds/mcplint && cd mcplint
 
 # 2. Point it at any MCP server. This launches the server, reads its tool
 #    list, prints a report, and exits — no tool is ever executed.
